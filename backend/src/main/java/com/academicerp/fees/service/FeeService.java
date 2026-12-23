@@ -4,7 +4,10 @@ import com.academicerp.fees.dto.FeeDtos.*;
 import com.academicerp.fees.entity.*;
 import com.academicerp.fees.exception.ApiException;
 import com.academicerp.fees.repository.*;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -18,26 +21,37 @@ import java.util.Set;
 @Service
 public class FeeService {
 
+    private static final int RECENT_FEES = 6;
+
     private final FeeRepository feeRepository;
     private final StudentRepository studentRepository;
     private final DomainRepository domainRepository;
     private final EmployeeRepository employeeRepository;
+    private final FeeAuditRepository feeAuditRepository;
 
     public FeeService(FeeRepository feeRepository, StudentRepository studentRepository,
-                      DomainRepository domainRepository, EmployeeRepository employeeRepository) {
+                      DomainRepository domainRepository, EmployeeRepository employeeRepository,
+                      FeeAuditRepository feeAuditRepository) {
         this.feeRepository = feeRepository;
         this.studentRepository = studentRepository;
         this.domainRepository = domainRepository;
         this.employeeRepository = employeeRepository;
+        this.feeAuditRepository = feeAuditRepository;
     }
 
     // ------------------------------------------------------------------ READ
 
     @Transactional(readOnly = true)
-    public List<FeeDto> search(String studentName, String rollNumber, Integer domainId,
-                               FeeCategory category, Integer studentId) {
-        return feeRepository.search(blankToNull(studentName), blankToNull(rollNumber), domainId, category, studentId)
+    public FeePage search(String studentName, String rollNumber, Integer domainId,
+                          FeeCategory category, Integer studentId, int page, int size) {
+        String name = blankToNull(studentName);
+        String roll = blankToNull(rollNumber);
+        FeeTotals totals = feeRepository.searchTotals(name, roll, domainId, category, studentId);
+        List<FeeDto> content = feeRepository
+                .search(name, roll, domainId, category, studentId, PageRequest.of(page, size))
                 .stream().map(FeeDto::from).toList();
+        int totalPages = (int) ((totals.count() + size - 1) / size);
+        return new FeePage(content, page, size, totals.count(), totalPages, totals.amount());
     }
 
     @Transactional(readOnly = true)
@@ -51,8 +65,8 @@ public class FeeService {
                 .map(r -> new Breakdown((String) r[0], (Long) r[1], (BigDecimal) r[2])).toList();
         List<Breakdown> byCategory = feeRepository.totalsByCategory().stream()
                 .map(r -> new Breakdown(((FeeCategory) r[0]).getLabel(), (Long) r[1], (BigDecimal) r[2])).toList();
-        List<FeeDto> recent = feeRepository.search(null, null, null, null, null)
-                .stream().limit(6).map(FeeDto::from).toList();
+        List<FeeDto> recent = feeRepository.findRecent(Limit.of(RECENT_FEES))
+                .stream().map(FeeDto::from).toList();
         return new DashboardSummary(feeRepository.count(), feeRepository.totalAmount(),
                 studentRepository.count(), domainRepository.count(), byDomain, byCategory, recent);
     }
@@ -71,9 +85,11 @@ public class FeeService {
                     + student.getRollNumber() + ") already has a " + req.category().getLabel()
                     + " fee named \"" + description + "\"");
         }
+        Employee creator = currentEmployee();
         Fee fee = new Fee(student, req.category(), description, req.amount(),
-                AssignmentScope.INDIVIDUAL, currentEmployee());
+                AssignmentScope.INDIVIDUAL, creator);
         feeRepository.saveAndFlush(fee);
+        feeAuditRepository.save(FeeAudit.created(fee, creator.getEmail()));
         return FeeDto.from(fee);
     }
 
@@ -116,6 +132,7 @@ public class FeeService {
             if (alreadyAssigned.contains(student.getId())) continue;
             Fee fee = feeRepository.save(new Fee(student, req.category(), description, req.amount(),
                     AssignmentScope.DOMAIN, creator));
+            feeAuditRepository.save(FeeAudit.created(fee, creator.getEmail()));
             created.add(FeeDto.from(fee));
         }
         feeRepository.flush();
@@ -126,17 +143,28 @@ public class FeeService {
 
     // ---------------------------------------------------------------- UPDATE
 
-    /** Updates exactly one fee record (by primary key); other students' records are never touched. */
+    /**
+     * Updates exactly one fee record (by primary key); other students' records are never touched.
+     * Lost updates are prevented twice: the version check rejects an edit form that is already out of
+     * date, and @Version rejects the loser when two requests pass that check at the same moment.
+     */
     @Transactional
     public FeeDto update(Long id, FeeUpdateRequest req) {
         Fee fee = findFee(id);
+        if (fee.getVersion() != req.version()) {
+            throw new ObjectOptimisticLockingFailureException(Fee.class, id);
+        }
         String description = normalize(req.description());
         if (feeRepository.existsDuplicate(fee.getStudent().getId(), req.category(), description, id)) {
             throw new ApiException(HttpStatus.CONFLICT, "Duplicate fee: this student already has another "
                     + req.category().getLabel() + " fee named \"" + description + "\"");
         }
+        FeeSnapshot before = FeeSnapshot.of(fee);
         fee.update(req.category(), description, req.amount());
         feeRepository.saveAndFlush(fee);
+        if (!before.equals(FeeSnapshot.of(fee))) {
+            feeAuditRepository.save(FeeAudit.updated(fee, before, currentEmployee().getEmail()));
+        }
         return FeeDto.from(fee);
     }
 
@@ -144,8 +172,10 @@ public class FeeService {
 
     @Transactional
     public void delete(Long id) {
-        Fee fee = feeRepository.findById(id).orElseThrow(() -> ApiException.notFound("Fee record", id));
+        Fee fee = findFee(id);
+        feeAuditRepository.save(FeeAudit.deleted(fee, currentEmployee().getEmail()));
         feeRepository.delete(fee);
+        feeRepository.flush();
     }
 
     // --------------------------------------------------------------- helpers

@@ -42,6 +42,11 @@ public class Fee {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    /** Incremented by Hibernate on every update; a write based on an older version is rejected. */
+    @Version
+    @Column(name = "version", nullable = false)
+    private long version;
+
     protected Fee() { }
 
     public Fee(Student student, FeeCategory category, String description, BigDecimal amount,
@@ -75,4 +80,5 @@ public class Fee {
     public Employee getCreatedBy() { return createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public long getVersion() { return version; }
 }

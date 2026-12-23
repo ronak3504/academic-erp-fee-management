@@ -1,7 +1,10 @@
 package com.academicerp.fees.repository;
 
+import com.academicerp.fees.dto.FeeDtos.FeeTotals;
 import com.academicerp.fees.entity.Fee;
 import com.academicerp.fees.entity.FeeCategory;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,18 +17,35 @@ public interface FeeRepository extends JpaRepository<Fee, Long> {
 
     String FETCH = "select f from Fee f join fetch f.student s join fetch s.domain d join fetch f.createdBy e ";
 
-    @Query(FETCH +
+    /** Every filter is optional: a null parameter matches all records. */
+    String FILTER =
            "where (:studentName is null or lower(s.name) like lower(concat('%', :studentName, '%'))) " +
            "and (:rollNumber is null or lower(s.rollNumber) like lower(concat('%', :rollNumber, '%'))) " +
            "and (:domainId is null or d.id = :domainId) " +
            "and (:category is null or f.category = :category) " +
-           "and (:studentId is null or s.id = :studentId) " +
-           "order by f.createdAt desc, f.id desc")
+           "and (:studentId is null or s.id = :studentId) ";
+
+    String NEWEST_FIRST = "order by f.createdAt desc, f.id desc";
+
+    /** One page of matching records; the page's totals come from {@link #searchTotals}. */
+    @Query(FETCH + FILTER + NEWEST_FIRST)
     List<Fee> search(@Param("studentName") String studentName,
                      @Param("rollNumber") String rollNumber,
                      @Param("domainId") Integer domainId,
                      @Param("category") FeeCategory category,
-                     @Param("studentId") Integer studentId);
+                     @Param("studentId") Integer studentId,
+                     Pageable pageable);
+
+    @Query("select new com.academicerp.fees.dto.FeeDtos$FeeTotals(count(f), coalesce(sum(f.amount), 0)) " +
+           "from Fee f join f.student s join s.domain d " + FILTER)
+    FeeTotals searchTotals(@Param("studentName") String studentName,
+                           @Param("rollNumber") String rollNumber,
+                           @Param("domainId") Integer domainId,
+                           @Param("category") FeeCategory category,
+                           @Param("studentId") Integer studentId);
+
+    @Query(FETCH + NEWEST_FIRST)
+    List<Fee> findRecent(Limit limit);
 
     @Query(FETCH + "where f.id = :id")
     Optional<Fee> findDetailedById(@Param("id") Long id);

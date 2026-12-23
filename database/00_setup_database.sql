@@ -10,6 +10,7 @@ CREATE DATABASE IF NOT EXISTS academic_erp_fees
 CREATE DATABASE IF NOT EXISTS academic_erp_fees_test
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+-- Local development password. Choose your own here and put the same value in .env (DB_PASSWORD).
 CREATE USER IF NOT EXISTS 'erp_app'@'localhost' IDENTIFIED BY 'ErpApp@2026';
 CREATE USER IF NOT EXISTS 'erp_app'@'127.0.0.1' IDENTIFIED BY 'ErpApp@2026';
 

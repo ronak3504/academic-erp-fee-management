@@ -3,14 +3,19 @@ package com.academicerp.fees.exception;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -56,6 +61,35 @@ public class GlobalExceptionHandler {
         }
         log.warn("Data integrity violation: {}", msg);
         return build(HttpStatus.CONFLICT, "The operation violates a database constraint", List.of());
+    }
+
+    /** Another request changed or deleted the record first (stale edit). */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleStaleUpdate(OptimisticLockingFailureException ex) {
+        return build(HttpStatus.CONFLICT,
+                "This fee record was changed by someone else since you opened it. Reload it and try again.", List.of());
+    }
+
+    /** Deadlock or lock-wait timeout: MySQL rolled the transaction back, so the client may simply retry. */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleLockFailure(PessimisticLockingFailureException ex) {
+        log.warn("Database lock conflict: {}", ex.getMostSpecificCause().getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "1")
+                .body(ErrorResponse.of(503, HttpStatus.SERVICE_UNAVAILABLE.getReasonPhrase(),
+                        "The system is busy with another change. No changes were saved. Please try again.", List.of()));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMediaType(HttpMediaTypeNotSupportedException ex) {
+        return build(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Send the request body as application/json", List.of());
+    }
+
+    /** Constraint on a request parameter, e.g. page size. */
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleParameterValidation(HandlerMethodValidationException ex) {
+        List<String> details = ex.getAllErrors().stream().map(e -> e.getDefaultMessage()).toList();
+        return build(HttpStatus.BAD_REQUEST, details.isEmpty() ? "Validation failed" : details.get(0), details);
     }
 
     @ExceptionHandler(AccessDeniedException.class)

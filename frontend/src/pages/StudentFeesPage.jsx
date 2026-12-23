@@ -7,17 +7,28 @@ import Spinner from '../components/Spinner.jsx';
 export default function StudentFeesPage() {
   const { studentId } = useParams();
   const [student, setStudent] = useState(null);
-  const [fees, setFees] = useState(null);
+  const [data, setData] = useState(null);
+  const [page, setPage] = useState(0);
+  const [reload, setReload] = useState(0);                // bumped after a delete to refetch the page
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([api.student(studentId), api.fees({ studentId })])
-      .then(([s, f]) => { setStudent(s); setFees(f); })
-      .catch((e) => setError(e.message));
+    api.student(studentId).then(setStudent).catch((e) => setError(e.message));
   }, [studentId]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    api.fees({ studentId, page }, controller.signal)
+      .then((d) => {
+        if (d.content.length === 0 && d.totalPages > 0) setPage(d.totalPages - 1);    // last page was emptied
+        else setData(d);
+      })
+      .catch((e) => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [studentId, page, reload]);
+
   if (error) return <div className="alert alert-danger">{error} <Link to="/fees">Back to fee records</Link></div>;
-  if (!student) return <Spinner label="Loading student…" />;
+  if (!student || !data) return <Spinner label="Loading student…" />;
 
   return (
     <>
@@ -35,7 +46,7 @@ export default function StudentFeesPage() {
         </div>
       </div>
       <div className="card">
-        <FeeTable fees={fees} showStudent={false} onDeleted={(id) => setFees((l) => l.filter((f) => f.id !== id))} />
+        <FeeTable data={data} showStudent={false} onPageChange={setPage} onDeleted={() => setReload((n) => n + 1)} />
       </div>
     </>
   );

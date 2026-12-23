@@ -37,6 +37,11 @@ class FeeManagementIntegrationTest extends TestSupport {
         if (token == null) token = accountsToken();
     }
 
+    /** Records on the requested page of /api/fees. */
+    private JsonNode fees(String url) throws Exception {
+        return body(get(url, token).andExpect(status().isOk())).get("content");
+    }
+
     // ---------------------------------------------------------------- 1. login
     @Test @Order(1)
     void t01_accountsEmployeeCanLogin() throws Exception {
@@ -143,7 +148,7 @@ class FeeManagementIntegrationTest extends TestSupport {
     // --------------------------------------------------------- 6. view records
     @Test @Order(6)
     void t06_viewFeeRecords() throws Exception {
-        JsonNode all = body(get("/api/fees", token).andExpect(status().isOk()));
+        JsonNode all = fees("/api/fees?size=100");
         assertThat(all.size()).isEqualTo(feeCount());
         JsonNode first = all.get(0);
         for (String field : List.of("studentName", "rollNumber", "domainName", "description", "amount", "createdAt", "category"))
@@ -153,7 +158,7 @@ class FeeManagementIntegrationTest extends TestSupport {
         long id = first.get("id").asLong();
         get("/api/fees/" + id, token).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
         get("/api/fees/999999", token).andExpect(status().isNotFound());
-        JsonNode student2 = body(get("/api/fees?studentId=2", token).andExpect(status().isOk()));
+        JsonNode student2 = fees("/api/fees?studentId=2");
         assertThat(student2.size()).isEqualTo(count("select count(*) from fees where student_id = 2"));
         student2.forEach(f -> assertThat(f.get("studentId").asInt()).isEqualTo(2));
 
@@ -166,17 +171,17 @@ class FeeManagementIntegrationTest extends TestSupport {
     // ---------------------------------------------------- 7. search by name
     @Test @Order(7)
     void t07_searchByStudentName() throws Exception {
-        JsonNode res = body(get("/api/fees?studentName=aarav", token).andExpect(status().isOk()));
+        JsonNode res = fees("/api/fees?studentName=aarav");
         assertThat(res.size()).isEqualTo(count("select count(*) from fees f join students s using(student_id) " +
                 "where s.student_name like '%Aarav%'")).isPositive();
         res.forEach(f -> assertThat(f.get("studentName").asText()).containsIgnoringCase("aarav"));
-        assertThat(body(get("/api/fees?studentName=zzzz-nobody", token)).size()).isZero();
+        assertThat(fees("/api/fees?studentName=zzzz-nobody").size()).isZero();
     }
 
     // ---------------------------------------------- 8. search by roll number
     @Test @Order(8)
     void t08_searchByRollNumber() throws Exception {
-        JsonNode res = body(get("/api/fees?rollNumber=IMT2025004", token).andExpect(status().isOk()));
+        JsonNode res = fees("/api/fees?rollNumber=IMT2025004");
         assertThat(res.size()).isEqualTo(count("select count(*) from fees f join students s using(student_id) " +
                 "where s.roll_number = 'IMT2025004'")).isPositive();
         res.forEach(f -> assertThat(f.get("rollNumber").asText()).isEqualTo("IMT2025004"));
@@ -185,16 +190,16 @@ class FeeManagementIntegrationTest extends TestSupport {
     // ------------------------------------------- 9. filter by domain & category
     @Test @Order(9)
     void t09_filterByDomainAndCategory() throws Exception {
-        JsonNode byDomain = body(get("/api/fees?domainId=1", token).andExpect(status().isOk()));
+        JsonNode byDomain = fees("/api/fees?domainId=1");
         assertThat(byDomain.size()).isEqualTo(count("select count(*) from fees f join students s using(student_id) " +
                 "where s.domain_id = 1")).isPositive();
         byDomain.forEach(f -> assertThat(f.get("domainName").asText()).isEqualTo("M.Tech CSE"));
 
-        JsonNode byCat = body(get("/api/fees?category=TUITION", token).andExpect(status().isOk()));
+        JsonNode byCat = fees("/api/fees?category=TUITION&size=100");
         assertThat(byCat.size()).isEqualTo(count("select count(*) from fees where fee_category = 'TUITION'"));
         byCat.forEach(f -> assertThat(f.get("category").asText()).isEqualTo("TUITION"));
 
-        JsonNode combined = body(get("/api/fees?domainId=3&category=TUITION", token));
+        JsonNode combined = fees("/api/fees?domainId=3&category=TUITION");
         assertThat(combined.size()).isEqualTo(7);
         get("/api/fees?category=NOT_A_CATEGORY", token).andExpect(status().isBadRequest());
     }
@@ -207,7 +212,7 @@ class FeeManagementIntegrationTest extends TestSupport {
         List<Map<String, Object>> othersBefore = jdbc.queryForList("select * from fees where fee_id <> ? order by fee_id", id);
 
         putJson("/api/fees/" + id, token,
-                "{\"category\":\"TUITION\",\"description\":\"Semester 2 Tuition Fee 2025-26 (scholarship)\",\"amount\":55000}")
+                updateJson("TUITION", "Semester 2 Tuition Fee 2025-26 (scholarship)", "55000", version(id)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.amount").value(55000))
                 .andExpect(jsonPath("$.description").value("Semester 2 Tuition Fee 2025-26 (scholarship)"))
@@ -219,7 +224,7 @@ class FeeManagementIntegrationTest extends TestSupport {
         assertThat(jdbc.queryForList("select * from fees where fee_id <> ? order by fee_id", id)).isEqualTo(othersBefore);
         assertThat(count("select count(*) from fees where description = 'Semester 2 Tuition Fee 2025-26' and amount = 110000")).isEqualTo(6);
 
-        putJson("/api/fees/999999", token, "{\"category\":\"TUITION\",\"description\":\"x\",\"amount\":1}")
+        putJson("/api/fees/999999", token, updateJson("TUITION", "x", "1", 0))
                 .andExpect(status().isNotFound());
     }
 
@@ -253,7 +258,7 @@ class FeeManagementIntegrationTest extends TestSupport {
                     .andExpect(status().isBadRequest());
         }
         long anyId = jdbc.queryForObject("select min(fee_id) from fees", Long.class);
-        putJson("/api/fees/" + anyId, token, "{\"category\":\"TUITION\",\"description\":\"x\",\"amount\":-1}")
+        putJson("/api/fees/" + anyId, token, updateJson("TUITION", "x", "-1", 0))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Fee amount must be greater than 0"));
         // other validation: blank description, missing category
@@ -308,8 +313,9 @@ class FeeManagementIntegrationTest extends TestSupport {
         // update that would collide with another record of the same student -> 409
         long hostelId = jdbc.queryForObject("select fee_id from fees where student_id = 2 and fee_category = 'TUITION'", Long.class);
         putJson("/api/fees/" + hostelId, token,
-                "{\"category\":\"HOSTEL\",\"description\":\"Hostel Room Rent Semester 1 2025-26\",\"amount\":1}")
-                .andExpect(status().isConflict());
+                updateJson("HOSTEL", "Hostel Room Rent Semester 1 2025-26", "1", version(hostelId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("Duplicate fee")));
         // same category is allowed with a different description
         postJson("/api/fees/student", token,
                 "{\"studentId\":2,\"category\":\"HOSTEL\",\"description\":\"Hostel Room Rent Semester 2 2025-26\",\"amount\":30000}")

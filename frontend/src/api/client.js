@@ -18,7 +18,7 @@ export class ApiError extends Error {
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
-async function request(method, url, body) {
+async function request(method, url, body, signal) {
   const headers = { Accept: 'application/json' };
   const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -26,13 +26,15 @@ async function request(method, url, body) {
 
   let res;
   try {
-    res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
-  } catch {
+    res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;   // cancelled by the caller, not a failure
     throw new ApiError(0, 'Cannot reach the server. Is the backend running on port 8080?');
   }
 
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
+  signal?.throwIfAborted();
   if (!res.ok) {
     if (res.status === 401 && !url.endsWith('/auth/login')) onUnauthorized();
     throw new ApiError(res.status, data?.message || `Request failed (${res.status})`, data?.details || []);
@@ -56,7 +58,8 @@ export const api = {
   student: (id) => request('GET', `/api/students/${id}`),
   categories: () => request('GET', '/api/fee-categories'),
 
-  fees: (params) => request('GET', `/api/fees${qs(params)}`),
+  /** One page of records: { content, page (zero-based), size, totalElements, totalPages, totalAmount } */
+  fees: (params, signal) => request('GET', `/api/fees${qs(params)}`, undefined, signal),
   fee: (id) => request('GET', `/api/fees/${id}`),
   summary: () => request('GET', '/api/fees/summary'),
   createStudentFee: (payload) => request('POST', '/api/fees/student', payload),

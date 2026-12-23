@@ -33,6 +33,7 @@ class DomainFeeRollbackTest extends TestSupport {
     void t15_failureMidwayRollsBackEveryInsertedRecord() throws Exception {
         String token = accountsToken();
         int before = feeCount();
+        int auditBefore = count("select count(*) from fee_audit");
 
         // Let the first 3 inserts really reach MySQL, then simulate a failure on the 4th student.
         // (the spy's default answer delegates to the real Spring Data repository)
@@ -50,6 +51,7 @@ class DomainFeeRollbackTest extends TestSupport {
         assertThat(saves.get()).isEqualTo(4);                 // 3 rows were inserted before the failure ...
         assertThat(feeCount()).isEqualTo(before);              // ... and all were rolled back
         assertThat(count("select count(*) from fees where description = 'End Semester Exam Fee'")).isZero();
+        assertThat(count("select count(*) from fee_audit")).isEqualTo(auditBefore);  // audit rows roll back too
 
         // After the failure is gone the same request succeeds for all 6 students of M.Tech CSE.
         Mockito.reset(feeRepository);

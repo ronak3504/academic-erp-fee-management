@@ -5,13 +5,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Shared helpers for the integration tests. */
+/** Shared helpers for the integration tests. Every test class starts from a freshly loaded sample database. */
+@Sql(scripts = {"file:../database/01_schema.sql", "file:../database/02_sample_data.sql"},
+        executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 abstract class TestSupport {
 
     static final String ACCOUNTS_EMAIL = "suresh.kumar@erp.local";
@@ -58,6 +61,16 @@ abstract class TestSupport {
 
     JsonNode read(String s) {
         try { return om.readTree(s); } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    /** PUT body for a fee update based on the given version. */
+    static String updateJson(String category, String description, String amount, long version) {
+        return "{\"category\":\"" + category + "\",\"description\":\"" + description + "\",\"amount\":" + amount
+                + ",\"version\":" + version + "}";
+    }
+
+    long version(long feeId) {
+        return jdbc.queryForObject("select version from fees where fee_id = ?", Long.class, feeId);
     }
 
     int feeCount() {

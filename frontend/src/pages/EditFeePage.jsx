@@ -16,13 +16,19 @@ export default function EditFeePage() {
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [latest, setLatest] = useState(null);             // newer copy of the record, after a rejected stale edit
+
+  const show = (f) => {
+    setFee(f);
+    setValues({ category: f.category, description: f.description, amount: String(f.amount) });
+    setLatest(null);
+  };
 
   useEffect(() => {
     Promise.all([api.fee(id), api.categories()])
       .then(([f, c]) => {
-        setFee(f);
+        show(f);
         setCategories(c);
-        setValues({ category: f.category, description: f.description, amount: String(f.amount) });
       })
       .catch((e) => setLoadError(e.message));
   }, [id]);
@@ -43,11 +49,16 @@ export default function EditFeePage() {
     if (Object.keys(errs).length) return;
     setSaving(true);
     try {
-      const updated = await api.updateFee(fee.id, { category: values.category, description: values.description.trim(), amount: values.amount });
+      const updated = await api.updateFee(fee.id, { category: values.category, description: values.description.trim(), amount: values.amount, version: fee.version });
       toast.success(`Updated fee for ${updated.studentName} (${updated.rollNumber})`);
       navigate(-1);
     } catch (err) {
       toast.error(err.message, err.details);
+      if (err.status === 409) {
+        // either a duplicate fee or a stale edit; only the latter comes with a newer version
+        const current = await api.fee(fee.id).catch(() => null);
+        if (current && current.version !== fee.version) setLatest(current);
+      }
     } finally {
       setSaving(false);
     }
@@ -70,6 +81,12 @@ export default function EditFeePage() {
             {fee.updatedAt && <div>Last updated {formatDate(fee.updatedAt)}</div>}
           </div>
         </div>
+        {latest && (
+          <div className="alert alert-warning d-flex flex-wrap align-items-center gap-2" role="alert">
+            <div>This record was changed while you were editing. It is now {latest.categoryLabel} · {latest.description} · {formatAmount(latest.amount)}.</div>
+            <button type="button" className="btn btn-sm btn-outline-secondary ms-auto" onClick={() => show(latest)}>Load latest values</button>
+          </div>
+        )}
         <FeeFields values={values} errors={errors} categories={categories} onChange={setValues} disabled={saving} />
         {!unchanged && (
           <div className="small text-secondary mt-3">

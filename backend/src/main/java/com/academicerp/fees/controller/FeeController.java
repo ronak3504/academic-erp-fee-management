@@ -4,12 +4,12 @@ import com.academicerp.fees.dto.FeeDtos.*;
 import com.academicerp.fees.entity.FeeCategory;
 import com.academicerp.fees.service.FeeService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/fees")
@@ -20,14 +20,20 @@ public class FeeController {
 
     public FeeController(FeeService feeService) { this.feeService = feeService; }
 
-    /** List / search / filter fee records. All parameters are optional and combinable. */
+    /** List / search / filter fee records, one page at a time. All parameters are optional and combinable. */
     @GetMapping
-    public List<FeeDto> search(@RequestParam(required = false) String studentName,
-                               @RequestParam(required = false) String rollNumber,
-                               @RequestParam(required = false) Integer domainId,
-                               @RequestParam(required = false) FeeCategory category,
-                               @RequestParam(required = false) Integer studentId) {
-        return feeService.search(studentName, rollNumber, domainId, category, studentId);
+    public FeePage search(@RequestParam(required = false) String studentName,
+                          @RequestParam(required = false) String rollNumber,
+                          @RequestParam(required = false) Integer domainId,
+                          @RequestParam(required = false) FeeCategory category,
+                          @RequestParam(required = false) Integer studentId,
+                          @RequestParam(defaultValue = "0")
+                          @Min(value = 0, message = "Page must be 0 or greater")
+                          @Max(value = 1_000_000, message = "Page must be at most 1000000") int page,
+                          @RequestParam(defaultValue = "15")
+                          @Min(value = 1, message = "Page size must be between 1 and 100")
+                          @Max(value = 100, message = "Page size must be between 1 and 100") int size) {
+        return feeService.search(studentName, rollNumber, domainId, category, studentId, page, size);
     }
 
     @GetMapping("/summary")

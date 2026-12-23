@@ -1,14 +1,32 @@
 // Browser end-to-end test of the Fee Management UI.
 // Requires: backend on :8080, frontend dev server on :5173, a freshly loaded sample database
-// (database/01_schema.sql + 02_sample_data.sql) and Google Chrome installed (path below).
+// (database/01_schema.sql + 02_sample_data.sql) and Chrome, Edge or Chromium installed.
+// The browser is found automatically; set CHROME_PATH to use a specific one.
 // Run: cd ui-tests && npm install && npm test   (screenshots are written to ui-tests/shots/)
+// Exits with code 1 if any check fails.
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const BASE = 'http://127.0.0.1:5173';
-const SHOTS = new URL('./shots/', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
+const SHOTS = fileURLToPath(new URL('./shots/', import.meta.url));
 const results = [];
 const check = (name, cond, extra = '') => { results.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  — ' + extra : ''}`); };
-const browser = await chromium.launch({ executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', headless: true });
+
+async function launchBrowser() {
+  const chromiumPath = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium'].find(existsSync);
+  const options = process.env.CHROME_PATH
+    ? [{ executablePath: process.env.CHROME_PATH }]
+    : [{ channel: 'chrome' }, ...(chromiumPath ? [{ executablePath: chromiumPath }] : []), { channel: 'msedge' }];
+  const errors = [];
+  for (const option of options) {
+    try { return await chromium.launch({ ...option, headless: true }); }
+    catch (e) { errors.push(e.message.split('\n')[0]); }
+  }
+  throw new Error(`No Chrome, Chromium or Edge could be started. Set CHROME_PATH.\n${errors.join('\n')}`);
+}
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error' && !/status of 40[139]/.test(m.text())) consoleErrors.push(m.text()); });
@@ -165,6 +183,7 @@ try {
   await page.locator('button[title="Delete"]').first().click();
   await page.click('.modal-footer button:has-text("Delete")');
   await page.waitForFunction(() => [...document.querySelectorAll('.erp-toast')].some((t) => t.textContent.includes('Deleted')));
+  await page.waitForFunction((n) => document.querySelectorAll('.fee-table tbody tr').length === n, before - 1);   // refetched
   check('Record deleted', (await rows()) === before - 1, `${before} -> ${await rows()} rows`);
 
   // responsive check
@@ -183,8 +202,11 @@ try {
   check('Logout clears session', true);
 } catch (e) {
   check('UNEXPECTED ERROR', false, e.message.split('\n')[0]);
-  await shot('error');
+  await shot('error').catch(() => {});
 }
 check('No browser console errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
 console.log(results.join('\n'));
 await browser.close();
+const failed = results.filter((r) => r.startsWith('FAIL')).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exitCode = failed ? 1 : 0;

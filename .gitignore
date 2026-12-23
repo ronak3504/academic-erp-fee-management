@@ -4,3 +4,8 @@ target/
 *.log
 .idea/
 .vscode/
+dist/
+ui-tests/shots/
+*.tmp
+*.bak
+Get-Content*

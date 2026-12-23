@@ -5,26 +5,22 @@ import { useToast } from '../context/ToastContext.jsx';
 import { CATEGORY_BADGE, formatAmount, formatDate } from '../utils.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 
-const PAGE_SIZE = 15;
-
-/** Fee records table with edit / delete actions, delete confirmation and client-side paging. */
-export default function FeeTable({ fees, onDeleted, showStudent = true }) {
+/**
+ * One page of fee records (as returned by GET /api/fees) with edit / delete actions and delete confirmation.
+ * onPageChange receives a zero-based page number.
+ */
+export default function FeeTable({ data, onPageChange, onDeleted, showStudent = true }) {
   const toast = useToast();
   const [toDelete, setToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const [page, setPage] = useState(1);
-
-  const pages = Math.max(1, Math.ceil(fees.length / PAGE_SIZE));
-  const current = Math.min(page, pages);
-  const visible = fees.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-  const total = fees.reduce((s, f) => s + Number(f.amount), 0);
+  const { content, page, totalElements, totalPages, totalAmount } = data;
 
   const confirmDelete = async () => {
     setDeleting(true);
     try {
       await api.deleteFee(toDelete.id);
       toast.success(`Deleted "${toDelete.description}" for ${toDelete.studentName} (${toDelete.rollNumber})`);
-      onDeleted(toDelete.id);
+      onDeleted();
       setToDelete(null);
     } catch (e) {
       toast.error(e.message);
@@ -48,12 +44,12 @@ export default function FeeTable({ fees, onDeleted, showStudent = true }) {
             </tr>
           </thead>
           <tbody>
-            {visible.length === 0 && (
+            {content.length === 0 && (
               <tr><td colSpan={showStudent ? 8 : 5} className="text-center text-secondary py-5">
                 <i className="bi bi-inbox fs-3 d-block mb-2" />No fee records match the current filters.
               </td></tr>
             )}
-            {visible.map((f) => (
+            {content.map((f) => (
               <tr key={f.id}>
                 {showStudent && (
                   <>
@@ -76,11 +72,11 @@ export default function FeeTable({ fees, onDeleted, showStudent = true }) {
               </tr>
             ))}
           </tbody>
-          {fees.length > 0 && (
+          {totalElements > 0 && (
             <tfoot>
               <tr className="table-light">
-                <td colSpan={showStudent ? 5 : 2} className="fw-semibold">{fees.length} record{fees.length === 1 ? '' : 's'}</td>
-                <td className="text-end fw-bold text-nowrap">{formatAmount(total)}</td>
+                <td colSpan={showStudent ? 5 : 2} className="fw-semibold">{totalElements} record{totalElements === 1 ? '' : 's'}</td>
+                <td className="text-end fw-bold text-nowrap">{formatAmount(totalAmount)}</td>
                 <td colSpan="2" />
               </tr>
             </tfoot>
@@ -88,12 +84,12 @@ export default function FeeTable({ fees, onDeleted, showStudent = true }) {
         </table>
       </div>
 
-      {pages > 1 && (
+      {totalPages > 1 && (
         <div className="d-flex justify-content-between align-items-center px-3 py-2 border-top">
-          <span className="small text-secondary">Page {current} of {pages}</span>
+          <span className="small text-secondary">Page {page + 1} of {totalPages}</span>
           <div className="btn-group btn-group-sm">
-            <button className="btn btn-outline-secondary" disabled={current === 1} onClick={() => setPage(current - 1)}><i className="bi bi-chevron-left" /> Prev</button>
-            <button className="btn btn-outline-secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>Next <i className="bi bi-chevron-right" /></button>
+            <button className="btn btn-outline-secondary" disabled={page === 0} onClick={() => onPageChange(page - 1)}><i className="bi bi-chevron-left" /> Prev</button>
+            <button className="btn btn-outline-secondary" disabled={page >= totalPages - 1} onClick={() => onPageChange(page + 1)}>Next <i className="bi bi-chevron-right" /></button>
           </div>
         </div>
       )}

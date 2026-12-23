@@ -3,6 +3,7 @@
 -- Schema (MySQL 8, InnoDB). Re-runnable: drops and recreates tables.
 -- =============================================================
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS fee_audit;
 DROP TABLE IF EXISTS fees;
 DROP TABLE IF EXISTS students;
 DROP TABLE IF EXISTS employees;
@@ -59,6 +60,7 @@ CREATE TABLE fees (
     created_by        INT           NOT NULL,
     created_at        DATETIME(6)   NOT NULL,
     updated_at        DATETIME(6)   NULL,
+    version           BIGINT        NOT NULL DEFAULT 0, -- optimistic lock (JPA @Version)
     CONSTRAINT pk_fees PRIMARY KEY (fee_id),
     CONSTRAINT fk_fees_student FOREIGN KEY (student_id)
         REFERENCES students (student_id) ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -75,3 +77,19 @@ CREATE TABLE fees (
 
 CREATE INDEX idx_fees_category ON fees (fee_category);
 CREATE INDEX idx_fees_created_at ON fees (created_at);
+
+-- Append-only history of every fee change, written in the same transaction as the change.
+-- fee_id is deliberately not a foreign key: the history must outlive a deleted fee.
+CREATE TABLE fee_audit (
+    audit_id         BIGINT       NOT NULL AUTO_INCREMENT,
+    fee_id           BIGINT       NOT NULL,
+    action           VARCHAR(10)  NOT NULL,
+    actor_email      VARCHAR(120) NOT NULL,
+    before_snapshot  JSON         NULL,                 -- NULL for CREATE
+    after_snapshot   JSON         NULL,                 -- NULL for DELETE
+    created_at       DATETIME(6)  NOT NULL,
+    CONSTRAINT pk_fee_audit PRIMARY KEY (audit_id),
+    CONSTRAINT ck_fee_audit_action CHECK (action IN ('CREATE', 'UPDATE', 'DELETE'))
+) ENGINE = InnoDB;
+
+CREATE INDEX idx_fee_audit_fee ON fee_audit (fee_id, created_at);
